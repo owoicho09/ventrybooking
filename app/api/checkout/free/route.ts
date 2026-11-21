@@ -159,15 +159,33 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Claim the seats before issuing anything (064). The check above is only
+    // a friendly early answer; this is the one that holds when many people
+    // claim at once, because it checks and counts in a single update.
+    const claimed: { tierId: string; quantity: number }[] = [];
+    const releaseClaimed = () => Promise.all(
+      claimed.map(c => db.rpc('release_tier_seats', { p_tier_id: c.tierId, p_amount: c.quantity })),
+    );
+    for (const item of cartItems) {
+      const { data: ok, error: claimErr } = await db.rpc('claim_tier_seats', { p_tier_id: item.tierId, p_amount: item.quantity });
+      if (claimErr || ok !== true) {
+        await releaseClaimed();
+        if (claimErr) {
+          console.error('POST /api/checkout/free claim error', claimErr);
+          return NextResponse.json({ error: 'Failed to reserve tickets. Please try again.' }, { status: 500 });
+        }
+        const name = tierById.get(item.tierId)?.name ?? 'this ticket';
+        return NextResponse.json({ error: `Sorry, "${name}" just ran out.` }, { status: 409 });
+      }
+      claimed.push({ tierId: item.tierId, quantity: item.quantity });
+    }
+
     const { error: insertErr } = await db.from('tickets').insert(rows);
     if (insertErr) {
+      await releaseClaimed();
       console.error('POST /api/checkout/free ticket insert error', insertErr);
       return NextResponse.json({ error: 'Failed to create tickets' }, { status: 500 });
     }
-
-    await Promise.all(
-      cartItems.map(item => db.rpc('increment_tier_sold', { tier_id: item.tierId, amount: item.quantity })),
-    );
 
     // Marketing consent — free checkout bypasses createTicketFromPayment, so
     // both list writes happen here instead.

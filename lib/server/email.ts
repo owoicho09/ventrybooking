@@ -1130,6 +1130,8 @@ export async function sendDailySalesEmail(params: {
   to: string;
   organizerName: string;
   dayLabel: string;            // e.g. "Friday 10 October"
+  /** 'yesterday' (the normal morning run) or 'today'; null for any other day. */
+  relativeDay?: 'yesterday' | 'today' | null;
   lines: DailySalesLine[];
   feeRate: number;             // the organiser's platform fee rate, e.g. 0.03
   purpose: string;             // idempotency key recorded in email_deliveries
@@ -1156,6 +1158,9 @@ export async function sendDailySalesEmail(params: {
   `).join('');
 
   const total = paid + free;
+  const rel = params.relativeDay ?? null;
+  const when = rel ? `${rel} (${esc(params.dayLabel)})` : `on ${esc(params.dayLabel)}`;
+  const heading = rel === 'yesterday' ? 'Yesterday on Ventry' : rel === 'today' ? 'Today on Ventry' : `${esc(params.dayLabel)} on Ventry`;
   const headline = [
     paid > 0 ? `${paid} ticket${paid === 1 ? '' : 's'} sold` : null,
     free > 0 ? `${free} free ticket${free === 1 ? '' : 's'} claimed` : null,
@@ -1164,10 +1169,10 @@ export async function sendDailySalesEmail(params: {
   await sendEmail({
     to: params.to,
     purpose: params.purpose,
-    subject: `${total} ticket${total === 1 ? '' : 's'} sold on ${params.dayLabel} — your Ventry daily sales`,
+    subject: `${rel ? rel.charAt(0).toUpperCase() + rel.slice(1) : params.dayLabel}: ${total} ticket${total === 1 ? '' : 's'} sold — your Ventry daily sales`,
     html: emailShell(`
-      <h1 style="color:#a855f7;font-size:22px;margin:0 0 6px;">Today on Ventry</h1>
-      <p class="label" style="margin:0 0 20px;">Hi ${esc(params.organizerName)}, here&rsquo;s what sold on ${esc(params.dayLabel)}: <strong style="color:#f1f0ff;">${headline}</strong>.</p>
+      <h1 style="color:#a855f7;font-size:22px;margin:0 0 6px;">${heading}</h1>
+      <p class="label" style="margin:0 0 20px;">Hi ${esc(params.organizerName)}, here&rsquo;s what sold ${when}: <strong style="color:#f1f0ff;">${headline}</strong>.</p>
 
       <table width="100%" cellpadding="0" cellspacing="0"
         style="background:#12121a;border:1px solid #2d2d3d;border-radius:8px;margin-bottom:24px;">
@@ -1180,6 +1185,7 @@ export async function sendDailySalesEmail(params: {
         </td></tr>
       </table>
 
+      <p style="margin:0 0 20px;color:#f1f0ff;font-size:14px;">Thank you for choosing Ventry.</p>
       <a href="${APP_URL}/organizer/dashboard" class="btn">Open your dashboard</a>
       <p class="footer">${paid > 0 ? 'Sales are settled to your payout account on the next working day. ' : ''}You get this email only on days you sell tickets.</p>
     `),

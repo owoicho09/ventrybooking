@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { sendReminderEmail } from '@/lib/server/email';
 import { runVenueDeadlines } from '@/lib/server/venueDeadlines';
+import { runDailySales } from '@/lib/server/dailySales';
+
+export const maxDuration = 60;
 
 type ReminderType = '1_week' | '1_day' | '3_hours';
 
@@ -38,6 +41,12 @@ export async function GET(req: NextRequest) {
     const venue = await runVenueDeadlines({ dryRun: req.nextUrl.searchParams.get('dryRun') === '1' })
       .catch(err => { console.error('venue deadlines failed', err); return null; });
     if (venue?.done.length) console.log('venue deadlines', venue.done);
+
+    // Organisers' sales summary for yesterday, same morning run. Only
+    // organisers who sold something are emailed, each once per day.
+    const sales = await runDailySales({ dryRun: req.nextUrl.searchParams.get('dryRun') === '1', budgetMs: 20_000 })
+      .catch(err => { console.error('daily sales failed', err); return null; });
+    if (sales) console.log('daily sales', JSON.stringify(sales).slice(0, 500));
 
     // Look ahead 7 WAT calendar days to cover the 1-week reminder window
     const todayStr = watDateStr(now);

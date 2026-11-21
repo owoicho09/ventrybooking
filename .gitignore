@@ -43,3 +43,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local setup notes (not used by the app)
+/WHERE-WE-ARE.md
