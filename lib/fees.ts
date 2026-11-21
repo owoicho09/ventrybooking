@@ -1,6 +1,7 @@
-// Buyer-facing service fee before the 062 fee split: 2% of ticket price,
-// capped at ₦3,000 per ticket above ₦150,000. Only events created before the
-// split (no buyer_fee_rate stored) still use the cap; see buyerFeeUnits.
+// Buyer-facing service fee for events created before the 062 fee split (no
+// buyer_fee_rate stored): 2% of the ticket price. The old ₦3,000 cap above
+// ₦150,000 was removed on 21 Nov 2026; THRESHOLD/FLAT remain only so
+// basePriceFromTotalPaid can reverse fees on tickets bought under the cap.
 export const SERVICE_FEE_RATE      = 0.02;
 export const SERVICE_FEE_THRESHOLD = 150_000;
 export const SERVICE_FEE_FLAT      = 3_000;
@@ -24,9 +25,8 @@ export const PROCESSING_FEE_CAP       = 2_000;
 // (₦10,200.50 → ₦10,201 → 1020100 kobo sent to the payment processor).
 //
 // buyerRate is the event's buyer share of Ventry's 5% (062). null/undefined
-// means an event created before the split existed: 2%, with the old ₦3,000
-// cap above ₦150,000 kept so tickets already on sale don't change price.
-// Events with a split stored have no cap: a flat percentage of the price.
+// means an event created before the split existed: 2%. No event has a cap:
+// the fee is always a flat percentage of the ticket price.
 
 const KOBO = 10n ** 16n;          // units per kobo
 const NAIRA = 100n * KOBO;        // units per naira
@@ -40,13 +40,9 @@ const ceilNaira = (units: bigint) => (units <= 0n ? 0n : ((units + NAIRA - 1n) /
 
 function buyerFeeUnits(ticketPrice: number, buyerRate?: number | null): bigint {
   if (ticketPrice <= 0) return 0n;
-  const legacy = buyerRate == null;
-  const rate = legacy ? SERVICE_FEE_RATE : buyerRate;
+  const rate = buyerRate == null ? SERVICE_FEE_RATE : buyerRate;
   if (!(rate > 0)) return 0n;
-  const fee = (toUnits(ticketPrice) * rateBps(rate)) / BPS; // exact: price is whole kobo
-  if (!legacy) return fee;
-  const cap = toUnits(SERVICE_FEE_FLAT);
-  return fee < cap ? fee : cap;
+  return (toUnits(ticketPrice) * rateBps(rate)) / BPS; // exact: price is whole kobo
 }
 
 function processingUnits(pre: bigint): bigint {
@@ -140,9 +136,9 @@ export function buyerTotalWithProcessing(ticketPrice: number, quantity: number, 
 
 /**
  * Recovers the refundable base ticket price from what a buyer actually paid
- * for ONE ticket, reversing whichever fee rule (2% or flat ₦3,000) applied.
- * Total paid at/below the threshold's break-even point (₦153,000) came from
- * the 2% rule; above it, the flat ₦3,000 rule applied.
+ * for ONE ticket on an old record with no subtotal stored, reversing whichever
+ * fee rule (2% or the old flat ₦3,000) applied when it was bought. Such
+ * tickets predate the cap's removal; newer tickets always store subtotal.
  */
 export function basePriceFromTotalPaid(totalPaid: number) {
   const flatBreakEven = SERVICE_FEE_THRESHOLD * (1 + SERVICE_FEE_RATE);
