@@ -948,8 +948,10 @@ export default function OrganizerEventDetailPage() {
         ))}
       </div>
 
-      {/* Fee split (062): locked once a ticket sells */}
-      {FEE_SPLIT_ENABLED && (
+      {/* Fee split (062): locked once a ticket sells. Hidden for an event on a
+          custom fee deal set by Ventry (rates stored, no named split), so the
+          organiser isn't shown a standard option that doesn't apply. */}
+      {FEE_SPLIT_ENABLED && !(event.fee_split == null && event.host_fee_rate != null) && (
       <div className="rounded-xl border p-5" style={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
         <FeeSplitField
           value={isFeeSplit(event.fee_split) ? event.fee_split : DEFAULT_FEE_SPLIT}
