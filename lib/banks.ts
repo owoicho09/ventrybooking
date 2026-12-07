@@ -6,10 +6,12 @@ export const NIGERIAN_BANKS = [
   { name: 'GTBank',            code: '058' },
   { name: 'Heritage Bank',     code: '030' },
   { name: 'Keystone Bank',     code: '082' },
-  { name: 'Kuda Bank',         code: '090267' },
+  // Codes are Paystack's (GET /bank), not NIBSS/NIP codes: Paystack rejects
+  // the NIP codes for these fintechs (e.g. OPay 100004) with "Unknown bank code".
+  { name: 'Kuda Bank',         code: '50211' },
   { name: 'Moniepoint',        code: '50515' },
-  { name: 'Opay',              code: '100004' },
-  { name: 'Palmpay',           code: '100033' },
+  { name: 'Opay',              code: '999992' },
+  { name: 'Palmpay',           code: '999991' },
   { name: 'Polaris Bank',      code: '076' },
   { name: 'Providus Bank',     code: '101' },
   { name: 'Stanbic IBTC',      code: '221' },
@@ -53,6 +55,8 @@ const ALIASES: Record<string, string> = {
   'kuda':                       'Kuda Bank',
   'fidelity':                   'Fidelity Bank',
   'moniepoint mfb':             'Moniepoint',
+  'opay digital services':      'Opay',
+  'palm pay':                   'Palmpay',
   'moniepoint microfinance bank': 'Moniepoint',
 };
 
