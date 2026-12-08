@@ -53,6 +53,8 @@ export interface TicketTier {
   requiresCode?: boolean;
   /** Tier-level email gate (054); null = any email. The event-wide gate is separate. */
   allowedEmailDomains?: string[] | null;
+  /** A working discount code (065) covers this tier; the code itself is never sent. */
+  hasDiscount?: boolean;
 }
 
 export interface Event {

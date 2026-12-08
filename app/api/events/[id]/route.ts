@@ -7,6 +7,7 @@ import { ticketUrgency } from '@/lib/ticketUrgency';
 import { redactSurpriseNames } from '@/lib/server/lineup';
 import { readRefundPolicy } from '@/lib/refundPolicy';
 import { publicTierGates } from '@/lib/server/tierAccess';
+import { discountedTierIds } from '@/lib/server/discountCodes';
 import { isSalesPaused, salesPausedMessage } from '@/lib/salesPause';
 
 type RawTier = { id: string; name: string; price: number; available: number; sold: number ; description?: string | null; requires_code?: boolean | null; allowed_email_domains?: string[] | null };
@@ -71,6 +72,9 @@ export async function GET(
       organizer.events_hosted = counts[organizer.id] ?? 0;
     }
 
+    // Which tiers a discount code (065) covers; the codes stay on the server.
+    const discounted = await discountedTierIds(db, data.id, tiers);
+
     const event = {
       id: data.id,
       slug: data.slug,
@@ -106,7 +110,9 @@ export async function GET(
       badge: computeBadge(tiers),
       organizer,
       // Gates only (requiresCode / allowedEmailDomains); codes never leave the server.
-      tiers: tiers.map(({ requires_code, allowed_email_domains, ...t }) => ({ ...t, ...publicTierGates({ requires_code, allowed_email_domains }) })),
+      tiers: tiers.map(({ requires_code, allowed_email_domains, ...t }) => ({
+        ...t, ...publicTierGates({ requires_code, allowed_email_domains }), hasDiscount: discounted.has(t.id),
+      })),
     };
 
     return NextResponse.json(

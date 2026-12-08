@@ -99,6 +99,31 @@ export async function checkDiscountCode(
   return { ok: true, row };
 }
 
+/**
+ * Tiers that at least one working code (on, not expired, uses left) would
+ * actually take money off. Lets the event page say "discount available"
+ * without ever sending a code to the browser.
+ */
+export async function discountedTierIds(
+  db: SupabaseClient,
+  eventId: string,
+  tiers: { id: string; price: number }[],
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const { data, error } = await db.from('discount_codes').select(DISCOUNT_SELECT).eq('event_id', eventId).eq('active', true);
+  if (error) { console.error('discountedTierIds error', error.message); return out; }
+  const now = Date.now();
+  for (const row of (data ?? []) as DiscountCodeRow[]) {
+    if (row.expires_at && new Date(row.expires_at).getTime() <= now) continue;
+    if (usesLeft(row) === 0) continue;
+    const rule = ruleOf(row);
+    for (const t of tiers) {
+      if (discountAppliesToTier(rule, t.id) && discountPerTicket(Number(t.price), rule) > 0) out.add(t.id);
+    }
+  }
+  return out;
+}
+
 export interface PricedLine {
   tierId: string;
   quantity: number;

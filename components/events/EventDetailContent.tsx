@@ -4,7 +4,7 @@ import '@/app/v2.css';
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { ChevronLeft, MapPin, Share2, ShieldCheck, QrCode, Clock3, Info, Video, Lock, Mail, Check } from 'lucide-react';
+import { ChevronLeft, MapPin, Share2, ShieldCheck, QrCode, Clock3, Info, Video, Lock, Mail, Check, Tag } from 'lucide-react';
 import { formatNGN } from '@/lib/utils';
 import {
   buyerTotalForItems, buyerTotalWithProcessing, listedTicketPrice, buyerRateOf,
@@ -453,6 +453,12 @@ export function EventDetailContent({ identifier, preview }: EventDetailContentPr
                       onKeyDown={e => e.stopPropagation()}>
                       <Info size={14} aria-hidden="true" />
                     </button>
+                  </div>
+                )}
+                {tier.hasDiscount && !out && !isCompleted && (
+                  <div className="v-disc">
+                    <Tag size={13} aria-hidden="true" style={{ color: '#F59E0B', flexShrink: 0 }} />
+                    <span><b>Discount available</b> · Have a code? Enter it at checkout.</span>
                   </div>
                 )}
               </div>
