@@ -11,6 +11,7 @@ import {
 const EVENT_TYPES = ['Concert', 'Party', 'Festival', 'Sports', 'Theater', 'Conference', 'Other'].map(v => ({ value: v, label: v }));
 import { TierAccessPanel } from '@/components/organizer/TierAccessPanel';
 import { MonitorLinksPanel } from '@/components/organizer/MonitorLinksPanel';
+import { DiscountCodesPanel } from '@/components/organizer/DiscountCodesPanel';
 import { TierGateFields, EMPTY_GATES, gatesPayload, gatesDraftProblem, domainConflict, DomainConflictWarning, type TierGateDraft } from '@/components/organizer/TierGateFields';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -34,7 +35,7 @@ import { GoLiveField } from '@/components/organizer/GoLiveField';
 import { VENUE_DEADLINE_DAYS, fmtVenueDeadline } from '@/lib/venueTba';
 import { isScheduled, isInactive, INACTIVE_GO_LIVE, fmtGoLive, toLagosInput, fromLagosInput } from '@/lib/goLive';
 
-interface Tier { id: string; name: string; price: number; available: number; sold: number; description?: string | null; requires_code?: boolean | null; allowed_email_domains?: string[] | null; }
+interface Tier { id: string; name: string; price: number; available: number; sold: number; discount_total?: number | null; description?: string | null; requires_code?: boolean | null; allowed_email_domains?: string[] | null; }
 interface Affiliate { id: string; name: string; code: string; link: string; clicks: number; buys: number; }
 type LineupLiability = 'headliner' | 'guest' | 'surprise';
 interface LineupAct { name: string; role: string; liability?: LineupLiability; photoUrl?: string | null; }
@@ -938,7 +939,7 @@ export default function OrganizerEventDetailPage() {
         {[
           { label: 'Total Sold', value: totalSold.toLocaleString() },
           { label: 'Total Available', value: totalAvailable.toLocaleString() },
-          { label: 'Net Revenue', value: formatNGN(Math.round(event.tiers.reduce((s, t) => s + t.price * t.sold, 0) * (1 - (event.host_fee_rate == null ? platformFeeRate : Number(event.host_fee_rate))))) },
+          { label: 'Net Revenue', value: formatNGN(Math.round(event.tiers.reduce((s, t) => s + t.price * t.sold - Number(t.discount_total ?? 0), 0) * (1 - (event.host_fee_rate == null ? platformFeeRate : Number(event.host_fee_rate))))) },
         ].map(({ label, value }) => (
           <div key={label} className="rounded-xl border p-4"
             style={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
@@ -1044,6 +1045,9 @@ export default function OrganizerEventDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Discount codes (065): coupon-style, entered by buyers at checkout. */}
+      <DiscountCodesPanel eventId={event.id} tiers={event.tiers.map(t => ({ id: t.id, name: t.name, price: Number(t.price) || 0 }))} />
 
       {/* Sponsor monitor links (056): high up, next to the sales figures they share. */}
       <MonitorLinksPanel eventId={event.id} />

@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
       .from('events')
       .select(`
         id, name:event_name, category, date, time, event_mode, venue, city, status, total_sold, banner_color, goes_live_at, host_fee_rate,
-        tiers:ticket_tiers(id, name, price, description, available, sold)
+        tiers:ticket_tiers(id, name, price, description, available, sold, discount_total)
       `)
       .eq('organizer_id', user.sub)
       .order('date', { ascending: false });

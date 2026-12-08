@@ -12,7 +12,7 @@ import { Table, Thead, Tbody, Th, Tr, Td } from '@/components/ui/Table';
 import { formatNGN, formatShortDate } from '@/lib/utils';
 import { PLATFORM_FEE_RATE } from '@/lib/fees';
 
-interface Tier { id: string; price: number; sold: number; available: number; }
+interface Tier { id: string; price: number; sold: number; available: number; discount_total?: number | null; }
 interface OrgEvent {
   id: string; name: string; date: string; category: string; city: string;
   status: string; total_sold: number; tiers: Tier[]; goes_live_at?: string | null;
@@ -201,7 +201,7 @@ export default function OrganizerEventsPage() {
             </Thead>
             <Tbody>
               {events.map((event) => {
-                const gross      = event.tiers?.reduce((s, t) => s + t.price * t.sold, 0) || 0;
+                const gross      = event.tiers?.reduce((s, t) => s + t.price * t.sold - Number(t.discount_total ?? 0), 0) || 0;
                 const netRevenue = Math.round(gross * (1 - (event.host_fee_rate == null ? platformFeeRate : Number(event.host_fee_rate))));
                 return (
                   <Tr key={event.id}>

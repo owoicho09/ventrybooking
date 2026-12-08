@@ -55,7 +55,7 @@ async function allTickets(db: SupabaseClient, eventId: string): Promise<TicketRo
 export async function buildMonitorSnapshot(db: SupabaseClient, eventId: string, label: string | null): Promise<MonitorSnapshot | null> {
   const { data: ev } = await db
     .from('events')
-    .select('event_name, date, time, event_mode, venue, city, banner_url, status, goes_live_at, host_fee_rate, organizer:users!events_organizer_id_fkey(name, platform_fee_rate), tiers:ticket_tiers(id, name, price, available, sold)')
+    .select('event_name, date, time, event_mode, venue, city, banner_url, status, goes_live_at, host_fee_rate, organizer:users!events_organizer_id_fkey(name, platform_fee_rate), tiers:ticket_tiers(id, name, price, available, sold, discount_total)')
     .eq('id', eventId)
     .maybeSingle();
   if (!ev) return null;
@@ -63,8 +63,10 @@ export async function buildMonitorSnapshot(db: SupabaseClient, eventId: string, 
   const org = (Array.isArray(ev.organizer) ? ev.organizer[0] : ev.organizer) as { name: string | null; platform_fee_rate: number | null } | null;
   // The event's own host rate from its fee split (062), else the account rate.
   const rate = ev.host_fee_rate != null ? Number(ev.host_fee_rate) : feeRateOf({ platform_fee_rate: org?.platform_fee_rate ?? null });
-  const tiers = ((ev.tiers ?? []) as { id: string; name: string; price: number; available: number; sold: number }[])
+  const tiers = ((ev.tiers ?? []) as { id: string; name: string; price: number; available: number; sold: number; discount_total: number | null }[])
     .sort((a, b) => Number(a.price) - Number(b.price));
+  // Sales value: list price x sold, less any discount codes used (065).
+  const gross = (t: { price: number; sold: number; discount_total: number | null }) => Number(t.price) * t.sold - Number(t.discount_total ?? 0);
   const tickets = await allTickets(db, eventId);
 
   const checkedInByTier = new Map<string, number>();
@@ -75,7 +77,7 @@ export async function buildMonitorSnapshot(db: SupabaseClient, eventId: string, 
     price: Number(t.price),
     sold: t.sold,
     available: t.available,
-    netRevenue: Math.round(Number(t.price) * t.sold * (1 - rate)),
+    netRevenue: Math.round(gross(t) * (1 - rate)),
     checkedIn: checkedInByTier.get(t.id) ?? 0,
   }));
 
@@ -131,7 +133,7 @@ export async function buildMonitorSnapshot(db: SupabaseClient, eventId: string, 
       ticketsSold: tierRows.reduce((s, t) => s + t.sold, 0),
       ticketsAvailable: tierRows.reduce((s, t) => s + t.available, 0),
       // Rounded once over the whole event, exactly like the organiser's event page.
-      netRevenue: Math.round(tierRows.reduce((s, t) => s + t.price * t.sold, 0) * (1 - rate)),
+      netRevenue: Math.round(tiers.reduce((s, t) => s + gross(t), 0) * (1 - rate)),
       buyers: new Set(tickets.map(t => (t.buyer_email ?? '').toLowerCase()).filter(Boolean)).size,
       checkedIn: tickets.filter(t => t.status === 'used').length,
       validTickets: tickets.length,

@@ -52,6 +52,10 @@ export async function POST(req: NextRequest, { params }: Params) {
   const problem = accessCodeProblem(code);
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
+  // A discount code (065) with the same text would confuse buyers.
+  const { data: clash } = await db.from('discount_codes').select('id').eq('event_id', id).eq('code', code).maybeSingle();
+  if (clash) return NextResponse.json({ error: `${code} is already a discount code on this event. Pick a different code.` }, { status: 409 });
+
   const { count } = await db.from('tier_access_codes').select('id', { count: 'exact', head: true }).eq('tier_id', tierId);
   if ((count ?? 0) >= MAX_CODES_PER_TIER) {
     return NextResponse.json({ error: `Up to ${MAX_CODES_PER_TIER} codes per tier. Switch an old one off and reuse it instead.` }, { status: 400 });

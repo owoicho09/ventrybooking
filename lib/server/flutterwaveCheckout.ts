@@ -1,5 +1,5 @@
 import { getServerSupabase } from '@/lib/supabase/server';
-import { createTicketFromPayment, type CartItem } from '@/lib/server/ticket';
+import { createTicketFromPayment, discountFieldsOf, type CartItem } from '@/lib/server/ticket';
 import type { FlutterwaveTransaction } from '@/lib/server/flutterwave';
 
 function parseItems(value: unknown): CartItem[] {
@@ -17,7 +17,7 @@ function parseItems(value: unknown): CartItem[] {
     const tierId = typeof row.tierId === 'string' ? row.tierId : row.tier_id;
     const codeId = typeof row.accessCodeId === 'string' ? row.accessCodeId : typeof row.access_code_id === 'string' ? row.access_code_id : null;
     return typeof tierId === 'string' && typeof row.quantity === 'number' && row.quantity > 0
-      ? [{ tierId, quantity: row.quantity, accessCodeId: codeId }]
+      ? [{ tierId, quantity: row.quantity, accessCodeId: codeId, ...discountFieldsOf(row) }]
       : [];
   });
 }

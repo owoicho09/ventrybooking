@@ -11,6 +11,20 @@ export interface CartItem {
   quantity: number;
   /** Promo code the tier was unlocked with (054), for organiser reporting. */
   accessCodeId?: string | null;
+  /** Discount code (065): the price charged per ticket and what was taken off it. */
+  discountCodeId?: string | null;
+  unitPrice?: number | null;
+  discount?: number | null;
+}
+
+/** Reads the discount fields from a stored cart line (camelCase or snake_case). */
+export function discountFieldsOf(row: Record<string, unknown>): Pick<CartItem, 'discountCodeId' | 'unitPrice' | 'discount'> {
+  const id = typeof row.discountCodeId === 'string' ? row.discountCodeId : typeof row.discount_code_id === 'string' ? row.discount_code_id : null;
+  const unit = Number(row.unitPrice ?? row.unit_price);
+  const off = Number(row.discount);
+  return id && Number.isFinite(unit) && Number.isFinite(off) && off > 0
+    ? { discountCodeId: id, unitPrice: unit, discount: off }
+    : {};
 }
 
 export interface PaymentData {
@@ -172,13 +186,33 @@ export async function createTicketFromClaimedPayment(p: PaymentData): Promise<st
   // it use the standard 2% buyer fee (with its old cap) and the organiser's own rate.
   const buyerRate = eventRow.buyer_fee_rate == null ? null : Number(eventRow.buyer_fee_rate);
   const hostRate  = eventRow.host_fee_rate == null ? (orgRow?.platform_fee_rate ?? PLATFORM_FEE_RATE) : Number(eventRow.host_fee_rate);
-  type TicketUnit = { tierId: string; tierName: string; subtotal: number; serviceFee: number; accessCodeId: string | null };
+  type TicketUnit = {
+    tierId: string; tierName: string; subtotal: number; serviceFee: number; accessCodeId: string | null;
+    discountCodeId: string | null; discount: number | null;
+  };
   const units: TicketUnit[] = [];
+  const discountUses = new Map<string, { codeId: string; tierId: string; tickets: number; amount: number }>();
   for (const item of items) {
     const tier = tierById.get(item.tierId)!;
-    const serviceFee = serviceFeePerTicket(tier.price, buyerRate);
+    // Discount (065): the price charged at checkout, as long as it is a real
+    // reduction on this tier's price that adds back up to it.
+    const listPrice = Number(tier.price);
+    const discounted = !!item.discountCodeId
+      && typeof item.unitPrice === 'number' && typeof item.discount === 'number'
+      && item.discount > 0 && item.unitPrice > 0 && item.unitPrice < listPrice
+      && Math.abs(item.unitPrice + item.discount - listPrice) < 0.005;
+    const price = discounted ? item.unitPrice! : listPrice;
+    const serviceFee = serviceFeePerTicket(price, buyerRate);
     for (let i = 0; i < item.quantity; i++) {
-      units.push({ tierId: item.tierId, tierName: tier.name, subtotal: tier.price, serviceFee, accessCodeId: typeof item.accessCodeId === 'string' ? item.accessCodeId : null });
+      units.push({
+        tierId: item.tierId, tierName: tier.name, subtotal: price, serviceFee,
+        accessCodeId: typeof item.accessCodeId === 'string' ? item.accessCodeId : null,
+        discountCodeId: discounted ? item.discountCodeId! : null,
+        discount: discounted ? item.discount! : null,
+      });
+    }
+    if (discounted) {
+      discountUses.set(item.tierId, { codeId: item.discountCodeId!, tierId: item.tierId, tickets: item.quantity, amount: item.discount! * item.quantity });
     }
   }
 
@@ -209,6 +243,8 @@ export async function createTicketFromClaimedPayment(p: PaymentData): Promise<st
       event_id:            p.eventId,
       tier_id:             unit.tierId,
       access_code_id:      unit.accessCodeId,
+      discount_code_id:    unit.discountCodeId,
+      discount_amount:     unit.discount,
       organizer_id:        eventRow.organizer_id,
       buyer_name:          p.buyerName || email,
       buyer_email:         email,
@@ -243,6 +279,8 @@ export async function createTicketFromClaimedPayment(p: PaymentData): Promise<st
 
   await Promise.all([
     ...items.map(item => db.rpc('increment_tier_sold', { tier_id: item.tierId, amount: item.quantity })),
+    ...[...discountUses.values()].map(u => db.rpc('record_discount_use', { p_code_id: u.codeId, p_tier_id: u.tierId, p_tickets: u.tickets, p_amount: u.amount })
+      .then(({ error }) => { if (error) console.error('createTicketFromPayment: record_discount_use error', error); })),
     upsertPayout(db, p.eventId, eventRow, orgRow?.name ?? '', subtotal, fee, net),
     recordAffiliateCommissionIfApplicable(db, {
       organizerId: eventRow.organizer_id,

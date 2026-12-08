@@ -6,6 +6,7 @@ import { initializeFlutterwaveTransaction } from '@/lib/server/flutterwave';
 import { buyerTotalForItems } from '@/lib/server/fees';
 import { isEmailDomainAllowed } from '@/lib/server/domainRestriction';
 import { checkCartAccess } from '@/lib/server/tierAccess';
+import { checkDiscountCode, priceCartWithDiscount, type PricedLine } from '@/lib/server/discountCodes';
 import { getIp } from '@/lib/server/rateLimit';
 import { isPlausibleEmail, normalizeCheckoutEmail } from '@/lib/server/checkoutEmailVerification';
 import { v4 as uuidv4 } from 'uuid';
@@ -15,7 +16,7 @@ interface CartItem { tierId: string; quantity: number; accessCode?: string }
 
 export async function POST(req: NextRequest) {
   try {
-    const { eventId, items, buyerEmail, buyerName, marketingConsent, ventryMarketingConsent, ref, purchasedByEmail } = await req.json();
+    const { eventId, items, buyerEmail, buyerName, marketingConsent, ventryMarketingConsent, ref, purchasedByEmail, discountCode } = await req.json();
     // Checkout now shows one box that consents to both lists. A client that
     // still sends the two flags separately (a page loaded before the change)
     // is honoured as-is; otherwise Ventry consent follows the single box.
@@ -133,11 +134,33 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Discount code (065): priced here, before any payment exists, at the
+    // discounted ticket price. Once paid, the ticket is issued at the price
+    // charged even if the organiser switches the code off in the meantime.
+    let lines: PricedLine[] = cartItems.map(i => ({ tierId: i.tierId, quantity: i.quantity, unitPrice: Number(tierById.get(i.tierId)!.price), discount: 0 }));
+    let discountCodeId: string | undefined;
+    if (typeof discountCode === 'string' && discountCode.trim()) {
+      const check = await checkDiscountCode(db, { eventId, rawCode: discountCode, ip: getIp(req.headers) });
+      if (!check.ok) return NextResponse.json({ error: check.error, code: 'DISCOUNT_INVALID' }, { status: check.status });
+      const priced = priceCartWithDiscount(cartItems, tierById, check.row);
+      if (!priced.ok) return NextResponse.json({ error: priced.error, code: 'DISCOUNT_INVALID' }, { status: priced.status });
+      lines = priced.lines;
+      discountCodeId = check.row.id;
+    }
+    const lineByTier = new Map(lines.map(l => [l.tierId, l]));
+    // Discount fields ride along on each cart line, so ticket creation issues
+    // each ticket at the price that was charged.
+    const discountFields = (tierId: string): { unitPrice?: number; discount?: number; discountCodeId?: string } => {
+      const l = lineByTier.get(tierId)!;
+      return l.discount > 0 ? { unitPrice: l.unitPrice, discount: l.discount, discountCodeId } : {};
+    };
+
     // The event's buyer share of the fee (062); null = an event created before
-    // it (2% with the old cap). Total is rounded up to whole naira.
+    // it (2% with the old cap). Total is rounded up to whole naira. With a
+    // discount, the fee is on the discounted price.
     const buyerRate = event.buyer_fee_rate == null ? null : Number(event.buyer_fee_rate);
     const { subtotal, serviceFee, processingFee, total } = buyerTotalForItems(
-      cartItems.map(i => ({ price: tierById.get(i.tierId)!.price, quantity: i.quantity })),
+      lines.map(l => ({ price: l.unitPrice, quantity: l.quantity })),
       buyerRate,
     );
     if (total === 0) {
@@ -169,7 +192,7 @@ export async function POST(req: NextRequest) {
       callbackUrl: `${appUrl}/api/flutterwave/callback?ref=${reference}`,
       metadata: {
         eventId,
-        items: cartItems.map(i => ({ tierId: i.tierId, quantity: i.quantity, accessCodeId: access.codeIdByTier.get(i.tierId) })),
+        items: cartItems.map(i => ({ tierId: i.tierId, quantity: i.quantity, accessCodeId: access.codeIdByTier.get(i.tierId), ...discountFields(i.tierId) })),
         buyerEmail,
         buyerName:        buyerName || '',
         marketingConsent: marketingConsent === true,
@@ -197,7 +220,13 @@ export async function POST(req: NextRequest) {
         event_id:          eventId,
         tier_id:           cartItems[0].tierId,
         quantity:          cartItems[0].quantity,
-        items:             cartItems.map(i => ({ tier_id: i.tierId, quantity: i.quantity, access_code_id: access.codeIdByTier.get(i.tierId) ?? null })),
+        items:             cartItems.map(i => {
+          const d = discountFields(i.tierId);
+          return {
+            tier_id: i.tierId, quantity: i.quantity, access_code_id: access.codeIdByTier.get(i.tierId) ?? null,
+            ...(d.discountCodeId ? { unit_price: d.unitPrice, discount: d.discount, discount_code_id: d.discountCodeId } : {}),
+          };
+        }),
         buyer_email:       buyerEmail,
         buyer_name:        buyerName || '',
         subtotal,

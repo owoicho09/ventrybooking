@@ -3,12 +3,16 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { readRefundPolicy, describeRefundPolicy, MINIMUM_STANDARDS } from '@/lib/refundPolicy';
-import { Shield, Lock } from 'lucide-react';
+import { Shield, Lock, Tag, X } from 'lucide-react';
 import { PublicNav } from '@/components/layout/PublicNav';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { formatNGN } from '@/lib/utils';
 import { buyerTotalForItems } from '@/lib/fees';
+import { discountAppliesToTier, discountPerTicket, normalizeDiscountCode, DISCOUNT_CODE_MAX, type DiscountKind } from '@/lib/discount';
+
+/** A discount code the server accepted (065). Display only: checkout prices it again. */
+interface AppliedDiscount { code: string; kind: DiscountKind; value: number; tierIds: string[] | null; label: string }
 import { suggestEmailFix } from '@/lib/emailTypos';
 
 interface CartLine {
@@ -82,10 +86,53 @@ export default function CheckoutPage() {
       .catch(() => {});
   }, []);
 
+  // Discount code (065): the buyer applies it after choosing tickets.
+  const [discount, setDiscount]               = useState<AppliedDiscount | null>(null);
+  const [discountInput, setDiscountInput]     = useState('');
+  const [discountBusy, setDiscountBusy]       = useState(false);
+  const [discountError, setDiscountError]     = useState('');
+
+  // Each line at the price the buyer will be charged, with the discount taken off.
+  const pricedLines = (cart?.items ?? []).map(i => {
+    const off = discount && discountAppliesToTier(discount, i.tierId) ? discountPerTicket(i.tierPrice, discount) : 0;
+    return { ...i, off, unitPrice: i.tierPrice - off };
+  });
+  const totalDiscount = pricedLines.reduce((s, l) => s + l.off * l.quantity, 0);
+  const hasPaidTickets = pricedLines.some(l => l.tierPrice > 0);
+
   const { subtotal, serviceFee, processingFee, total } = cart
-    ? buyerTotalForItems(cart.items.map(i => ({ price: i.tierPrice, quantity: i.quantity })), cart.buyerFeeRate)
+    ? buyerTotalForItems(pricedLines.map(l => ({ price: l.unitPrice, quantity: l.quantity })), cart.buyerFeeRate)
     : { subtotal: 0, serviceFee: 0, processingFee: 0, total: 0 };
   const isFree = total === 0;
+
+  const applyDiscount = async () => {
+    if (!cart) return;
+    const code = normalizeDiscountCode(discountInput);
+    if (!code) return;
+    setDiscountBusy(true);
+    setDiscountError('');
+    try {
+      const res = await fetch(`/api/events/${cart.eventId}/discount`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setDiscountError(d.error || 'That code didn’t work.'); return; }
+      const applied: AppliedDiscount = d.data;
+      const covers = cart.items.some(i => discountAppliesToTier(applied, i.tierId) && discountPerTicket(i.tierPrice, applied) > 0);
+      if (!covers) { setDiscountError('That discount code doesn’t apply to the tickets you picked.'); return; }
+      const coveredQty = cart.items.reduce((s, i) => s + (discountAppliesToTier(applied, i.tierId) && discountPerTicket(i.tierPrice, applied) > 0 ? i.quantity : 0), 0);
+      if (typeof d.data.usesLeft === 'number' && coveredQty > d.data.usesLeft) {
+        setDiscountError(`That discount code only has ${d.data.usesLeft} use${d.data.usesLeft === 1 ? '' : 's'} left. Go back and pick fewer tickets to use it.`);
+        return;
+      }
+      setDiscount(applied);
+      setDiscountInput('');
+    } catch {
+      setDiscountError('Network error. Please try again.');
+    } finally {
+      setDiscountBusy(false);
+    }
+  };
 
   const restrictedDomains = cart?.allowedEmailDomains ?? null;
   const emailDomain = email.trim().toLowerCase().split('@')[1];
@@ -123,10 +170,16 @@ export default function CheckoutPage() {
         ventryMarketingConsent: marketingConsent,
         ref: cart.ref,
         purchasedByEmail: sessionEmail,
+        discountCode: !isFree && discount ? discount.code : undefined,
       }),
     });
     const data = await res.json();
     if (!res.ok) {
+      if (data.code === 'DISCOUNT_INVALID') {
+        // The code stopped working since it was applied (switched off,
+        // expired or used up): drop it so the buyer sees the full price.
+        setDiscount(null);
+      }
       if (data.code === 'ACCESS_CODE_INVALID' || data.code === 'ACCESS_CODE_REQUIRED') {
         // Forget the stale code, both in this cart and on the event page, so
         // the ticket shows as locked again and asks for a fresh code.
@@ -230,11 +283,56 @@ export default function CheckoutPage() {
               </div>
             </div>
 
+            {/* Discount code (065) */}
+            {hasPaidTickets && (
+              <div className="mb-4 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                {discount ? (
+                  <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                    style={{ borderColor: '#34d399', backgroundColor: 'rgba(52, 211, 153, 0.08)' }}>
+                    <span className="flex items-center gap-2 text-sm min-w-0">
+                      <Tag size={14} style={{ color: '#34d399', flexShrink: 0 }} />
+                      <span className="font-mono tracking-wider" style={{ color: 'var(--color-text)' }}>{discount.code}</span>
+                      <span style={{ color: '#34d399' }}>{discount.label}</span>
+                    </span>
+                    <button type="button" onClick={() => setDiscount(null)} aria-label="Remove discount code"
+                      className="inline-flex items-center gap-1 text-xs flex-shrink-0" style={{ color: 'var(--color-text-muted)' }}>
+                      <X size={13} />Remove
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <label htmlFor="discount-code" className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                      Have a discount code?
+                    </label>
+                    <div className="flex gap-2 mt-1.5">
+                      <input id="discount-code" value={discountInput} maxLength={DISCOUNT_CODE_MAX} placeholder="Enter code"
+                        onChange={e => { setDiscountInput(normalizeDiscountCode(e.target.value)); setDiscountError(''); }}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyDiscount(); } }}
+                        className="flex-1 min-w-0 rounded-lg border px-3 py-2 text-sm font-mono tracking-wider outline-none"
+                        style={{ backgroundColor: 'var(--color-surface-2)', borderColor: discountError ? 'var(--color-red)' : 'var(--color-border)', color: 'var(--color-text)' }} />
+                      <button type="button" onClick={applyDiscount} disabled={discountBusy || !discountInput}
+                        className="rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--color-purple)', color: '#fff' }}>
+                        {discountBusy ? 'Checking…' : 'Apply'}
+                      </button>
+                    </div>
+                    {discountError && <p className="text-xs mt-1.5" style={{ color: 'var(--color-red)' }}>{discountError}</p>}
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-col gap-1.5 text-sm mb-4 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
               <div className="flex justify-between">
                 <span style={{ color: 'var(--color-text-muted)' }}>Ticket price</span>
-                <span style={{ color: 'var(--color-text)' }}>{isFree ? 'Free' : formatNGN(subtotal)}</span>
+                <span style={{ color: 'var(--color-text)' }}>{isFree ? 'Free' : formatNGN(subtotal + totalDiscount)}</span>
               </div>
+              {!isFree && totalDiscount > 0 && (
+                <div className="flex justify-between">
+                  <span style={{ color: '#34d399' }}>Discount{discount ? ` (${discount.code})` : ''}</span>
+                  <span style={{ color: '#34d399' }}>&minus;{formatNGN(totalDiscount)}</span>
+                </div>
+              )}
               {!isFree && serviceFee > 0 && (
                 <div className="flex justify-between">
                   <span style={{ color: 'var(--color-text-muted)' }}>Service fee</span>
