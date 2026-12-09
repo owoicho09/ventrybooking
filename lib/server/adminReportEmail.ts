@@ -1,5 +1,12 @@
 import { emailShell, esc, sendToAdmins } from '@/lib/server/email';
 import type { AdminReport } from '@/lib/server/adminReport';
+import { adminRecipients } from '@/lib/server/adminRecipients';
+
+/**
+ * Extra inboxes that get the daily/weekly sales report (and only that), on
+ * top of the admin recipients. Kept here rather than in env on purpose.
+ */
+const EXTRA_SALES_REPORT_RECIPIENTS = ['michaelogaje033@gmail.com'];
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL!;
 const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
@@ -168,5 +175,6 @@ export async function sendAdminReportEmail(r: AdminReport, purpose: string) {
   const subject = r.period === 'day'
     ? `Ventry daily: ${plural(r.sales.tickets, 'ticket')}, ${naira(r.sales.gross)} · ${r.label}`
     : `Ventry weekly: ${plural(r.sales.tickets, 'ticket')}, ${naira(r.sales.gross)} · ${r.label}`;
-  await sendToAdmins({ subject, html: adminReportHtml(r), purpose });
+  const to = Array.from(new Set([...adminRecipients(), ...EXTRA_SALES_REPORT_RECIPIENTS.map(e => e.toLowerCase())]));
+  await sendToAdmins({ subject, html: adminReportHtml(r), purpose, only: to });
 }
