@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Info, Plus, X, Copy, Check } from 'lucide-react';
+import { Info, Plus, X, Copy, Check, Pencil } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { Switch } from '@/components/organizer/TierGateFields';
 import {
@@ -16,6 +16,8 @@ interface DiscountCode {
 interface TierLite { id: string; name: string; price: number }
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+// ISO time -> the Lagos wall-clock value a datetime-local input expects.
+const toLagosInput = (iso: string) => new Date(new Date(iso).getTime() + 3_600_000).toISOString().slice(0, 16);
 const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
 
 /**
@@ -31,6 +33,8 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
   const [codes, setCodes] = useState<DiscountCode[] | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // The code being edited, if any. The form is shared with creating.
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   // When the list was loaded, to mark codes as expired without reading the clock during render.
@@ -53,6 +57,17 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
   const resetForm = () => {
     setCode(''); setKind('percent'); setValue(''); setAllTiers(true); setPicked([]); setMaxUses(''); setExpiresAt('');
   };
+  const closeForm = () => { resetForm(); setCreating(false); setEditingId(null); };
+
+  const startEdit = (c: DiscountCode) => {
+    setCreating(false);
+    setEditingId(c.id);
+    setCode(c.code); setKind(c.kind); setValue(String(c.value));
+    setAllTiers(!c.tierIds || c.tierIds.length === 0); setPicked(c.tierIds ?? []);
+    setMaxUses(c.maxUses != null ? String(c.maxUses) : '');
+    setExpiresAt(c.expiresAt ? toLagosInput(c.expiresAt) : '');
+  };
+  const editing = codes?.find(c => c.id === editingId) ?? null;
 
   const tierNames = (ids: string[] | null) =>
     !ids || !ids.length ? 'All paid tickets' : ids.map(id => tiers.find(t => t.id === id)?.name ?? 'Removed ticket').join(', ');
@@ -62,17 +77,18 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
   const exampleTier = (allTiers ? paidTiers : paidTiers.filter(t => picked.includes(t.id)))[0];
   const example = exampleTier && numericValue > 0 ? discountPerTicket(exampleTier.price, { kind, value: numericValue }) : 0;
 
-  const create = async () => {
+  const save = async () => {
     const clean = normalizeDiscountCode(code);
     const problem = discountCodeProblem(clean);
     if (problem) { toast(problem, 'error'); return; }
     if (!(numericValue > 0)) { toast('Enter how much the discount is', 'error'); return; }
     if (kind === 'percent' && numericValue > MAX_PERCENT) { toast(`A percentage discount can be at most ${MAX_PERCENT}%`, 'error'); return; }
     if (!allTiers && picked.length === 0) { toast('Pick at least one ticket type, or choose all tickets', 'error'); return; }
+    if (editing && maxUses && Number(maxUses) < editing.used) { toast(`This code has already been used ${editing.used} times`, 'error'); return; }
     setBusy(true);
     try {
-      const res = await fetch(base, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const res = await fetch(editing ? `${base}/${editing.id}` : base, {
+        method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           code: clean, kind, value: numericValue,
           tierIds: allTiers ? null : picked,
@@ -82,11 +98,17 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
         }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) { toast(d.error || 'Could not create the discount code', 'error'); return; }
-      setCodes(c => [d.data, ...(c ?? [])]);
-      resetForm();
-      setCreating(false);
-      toast(`${d.data.code} is live. Share it with your buyers.`, 'success');
+      if (!res.ok) { toast(d.error || (editing ? 'Could not save the changes' : 'Could not create the discount code'), 'error'); return; }
+      if (editing) {
+        setCodes(list => list?.map(x => (x.id === editing.id ? d.data : x)) ?? list);
+        toast(editing.code !== d.data.code
+          ? `Saved. The old code ${editing.code} no longer works; share ${d.data.code} instead.`
+          : `${d.data.code} updated.`, 'success');
+      } else {
+        setCodes(c => [d.data, ...(c ?? [])]);
+        toast(`${d.data.code} is live. Share it with your buyers.`, 'success');
+      }
+      closeForm();
     } finally { setBusy(false); }
   };
 
@@ -118,44 +140,7 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
 
   const inputStyle = { backgroundColor: 'var(--color-surface-2)', borderColor: 'var(--color-border)', color: 'var(--color-text)' };
 
-  return (
-    <div className="rounded-xl border p-5 flex flex-col gap-4" style={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-1.5">
-            <h2 className="font-semibold" style={{ color: 'var(--color-text)' }}>Discount codes</h2>
-            <button type="button" onClick={() => setInfoOpen(o => !o)} aria-expanded={infoOpen} aria-label="How do discount codes work?"
-              className="inline-flex items-center justify-center w-5 h-5" style={{ color: infoOpen ? 'var(--color-purple-light)' : 'var(--color-text-dim)' }}>
-              <Info size={14} />
-            </button>
-          </div>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
-            Give buyers a code that takes money off their tickets at checkout.
-          </p>
-        </div>
-        {!creating && paidTiers.length > 0 && (
-          <button type="button" onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap"
-            style={{ backgroundColor: 'var(--color-purple)', color: '#fff' }}>
-            <Plus size={14} />New code
-          </button>
-        )}
-      </div>
-
-      {infoOpen && (
-        <div className="text-xs leading-relaxed flex flex-col gap-1.5 rounded-md p-3" style={{ backgroundColor: 'var(--color-surface-2)', color: 'var(--color-text-muted)' }}>
-          <p>Buyers choose their tickets as usual, then enter your code at checkout. The discount comes off each ticket the code covers.</p>
-          <p>You fund the discount: you receive the discounted price, less Ventry&apos;s fee on that price. A ticket never drops below ₦100.</p>
-          <p>Set a use limit (counted in tickets) or an expiry date if you like, and switch a code off any time. Tickets already paid for are never affected.</p>
-          <p>Different from promo-code tickets (under &ldquo;Who can buy&rdquo;), which unlock a separate ticket with its own price.</p>
-        </div>
-      )}
-
-      {paidTiers.length === 0 && (
-        <p className="text-xs" style={{ color: 'var(--color-text-dim)' }}>Discounts work on paid tickets. Add a paid ticket type first.</p>
-      )}
-
-      {creating && (
+  const renderForm = () => (
         <div className="rounded-lg border p-4 flex flex-col gap-3" style={{ borderColor: 'var(--color-border)', backgroundColor: 'var(--color-surface-2)' }}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
@@ -225,20 +210,66 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
             </p>
           )}
 
+          {editing && editing.used > 0 && (
+            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+              Changes apply to new checkouts only. The {editing.used} ticket{editing.used === 1 ? '' : 's'} already sold with this code keep the price paid.
+            </p>
+          )}
+
           <div className="flex gap-2">
-            <button type="button" onClick={create} disabled={busy}
+            <button type="button" onClick={save} disabled={busy}
               className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50"
               style={{ backgroundColor: 'var(--color-purple)', color: '#fff' }}>
-              <Check size={14} />{busy ? 'Creating…' : 'Create code'}
+              <Check size={14} />{busy ? 'Saving…' : editing ? 'Save changes' : 'Create code'}
             </button>
-            <button type="button" onClick={() => { resetForm(); setCreating(false); }} disabled={busy}
+            <button type="button" onClick={closeForm} disabled={busy}
               className="inline-flex items-center gap-1 rounded-lg border px-3 py-2 text-sm"
               style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}>
               <X size={14} />Cancel
             </button>
           </div>
         </div>
+  );
+
+
+  return (
+    <div className="rounded-xl border p-5 flex flex-col gap-4" style={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-1.5">
+            <h2 className="font-semibold" style={{ color: 'var(--color-text)' }}>Discount codes</h2>
+            <button type="button" onClick={() => setInfoOpen(o => !o)} aria-expanded={infoOpen} aria-label="How do discount codes work?"
+              className="inline-flex items-center justify-center w-5 h-5" style={{ color: infoOpen ? 'var(--color-purple-light)' : 'var(--color-text-dim)' }}>
+              <Info size={14} />
+            </button>
+          </div>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
+            Give buyers a code that takes money off their tickets at checkout.
+          </p>
+        </div>
+        {!creating && paidTiers.length > 0 && (
+          <button type="button" onClick={() => { closeForm(); setCreating(true); }}
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--color-purple)', color: '#fff' }}>
+            <Plus size={14} />New code
+          </button>
+        )}
+      </div>
+
+      {infoOpen && (
+        <div className="text-xs leading-relaxed flex flex-col gap-1.5 rounded-md p-3" style={{ backgroundColor: 'var(--color-surface-2)', color: 'var(--color-text-muted)' }}>
+          <p>Buyers choose their tickets as usual, then enter your code at checkout. The discount comes off each ticket the code covers.</p>
+          <p>You fund the discount: you receive the discounted price, less Ventry&apos;s fee on that price. A ticket never drops below ₦100.</p>
+          <p>Set a use limit (counted in tickets) or an expiry date if you like. You can edit a code or switch it off any time; tickets already paid for are never affected.</p>
+          <p>Different from promo-code tickets (under &ldquo;Who can buy&rdquo;), which unlock a separate ticket with its own price.</p>
+        </div>
       )}
+
+      {paidTiers.length === 0 && (
+        <p className="text-xs" style={{ color: 'var(--color-text-dim)' }}>Discounts work on paid tickets. Add a paid ticket type first.</p>
+      )}
+
+      {creating && renderForm()}
 
       {codes === null ? (
         <p className="text-xs" style={{ color: 'var(--color-text-dim)' }}>Loading&hellip;</p>
@@ -249,7 +280,8 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
           {codes.map(c => {
             const s = status(c);
             return (
-              <div key={c.id} className="flex items-center justify-between gap-3 px-3 py-2.5" style={{ borderColor: 'var(--color-border)' }}>
+              <div key={c.id} className="flex flex-col gap-3 px-3 py-2.5" style={{ borderColor: 'var(--color-border)' }}>
+              <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono text-sm tracking-wider" style={{ color: s ? 'var(--color-text-dim)' : 'var(--color-text)', textDecoration: c.active ? 'none' : 'line-through' }}>{c.code}</span>
@@ -269,8 +301,17 @@ export function DiscountCodesPanel({ eventId, tiers }: { eventId: string; tiers:
                       {copiedId === c.id ? <Check size={12} /> : <Copy size={12} />}{copiedId === c.id ? 'Copied' : 'Copy'}
                     </button>
                   )}
+                  {editingId !== c.id && (
+                    <button type="button" onClick={() => startEdit(c)} aria-label={`Edit ${c.code}`}
+                      className="inline-flex items-center gap-1 text-xs rounded-md border px-2 py-1"
+                      style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}>
+                      <Pencil size={12} />Edit
+                    </button>
+                  )}
                   <Switch checked={c.active} onChange={v => setActive(c, v)} label={`${c.code} on or off`} />
                 </div>
+              </div>
+              {editingId === c.id && renderForm()}
               </div>
             );
           })}
